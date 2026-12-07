@@ -3,7 +3,9 @@
 import { useState, useRef, useCallback, useEffect, Fragment } from 'react';
 import { getAuth } from 'firebase/auth';
 import { createFileDrop, createTextDrop } from '@/lib/drops';
-import { aiNameForImage, renamePastedFile } from '@/lib/imageNaming';
+import { aiNameForImage, aiNameForText, renamePastedFile } from '@/lib/imageNaming';
+import { classifyClipboardPaste } from '@/lib/pasteIntent';
+import { TEXT_SNIPPET_FALLBACK } from '@/lib/textNaming';
 import { leaveCallRoute, startCallRoute } from '@/lib/callRoutes';
 import { useAuth } from '@/hooks/useAuth';
 import { useUserTier } from '@/hooks/useUserTier';
@@ -86,9 +88,10 @@ export function EditorialDropZone({
   const callStartStreamRef = useRef<MediaStream | null>(null);
   // Open/Locked toggle for shared-workspace drops. Defaults Open; hidden for personal drops (Phase 3).
   const [locked, setLocked] = useState(false);
-  // AI naming for PASTED images (owner decision 2026-09-25): OFF by default — pasted images go
-  // to the AI naming route only while this is on; OFF (or any AI failure) still renames them to
-  // a clean "Pasted image" instead of the old timestamp junk. Drag/browse files are unaffected.
+  // AI naming for PASTED content (owner decision 2026-09-25; text added by D46): OFF by default —
+  // pasted images/text go to their AI naming route only while this is on; OFF (or any AI failure)
+  // still gives them a clean fallback name ("Pasted image" / "Text snippet"). Drag/browse files
+  // are unaffected.
   const [aiNaming, setAiNaming] = useState(false);
   const { tier, loading: tierLoading } = useUserTier();
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -337,6 +340,12 @@ export function EditorialDropZone({
         }
       }
 
+      // Image priority is structural: the classifier only says "text" when no image item exists.
+      const intent = classifyClipboardPaste(
+        imageFiles.length,
+        e.clipboardData?.getData('text/plain') ?? ''
+      );
+
       if (imageFiles.length > 0) {
         e.preventDefault();
         // Name FIRST, upload SECOND (owner decision 2026-09-25). The busy overlay already
@@ -353,11 +362,52 @@ export function EditorialDropZone({
         }
         await uploadFiles(named);
       }
+
+      if (intent.kind === 'text') {
+        e.preventDefault();
+        // Name FIRST, create SECOND (the same law as the image branch above). The naming state
+        // is shown only while AI naming is on; any naming failure degrades to the "Text
+        // snippet" default and the drop is created regardless.
+        let name = TEXT_SNIPPET_FALLBACK;
+        if (aiNaming) {
+          setUploadState({ status: 'uploading', completed: 0, total: 1, currentRatio: 0, currentName: 'Naming text…' });
+          const token = await getAuth().currentUser?.getIdToken();
+          const aiName = token ? await aiNameForText(intent.text, token) : null;
+          if (aiName) name = aiName;
+        }
+        setUploadState({ status: 'uploading', completed: 0, total: 1, currentRatio: 0, currentName: name });
+        const creatorName =
+          user.displayName || user.email?.split('@')[0] || undefined;
+        try {
+          const drop = await createTextDrop(
+            user.uid,
+            name,
+            intent.text,
+            expiration,
+            workspaceId,
+            workspaceMembers,
+            undefined,
+            creatorName,
+            undefined,
+            undefined,
+            undefined,
+            locked,
+            null
+          );
+          if (!drop) {
+            setUploadState({ status: 'error', message: 'Failed to create text drop. Please try again.' });
+            return;
+          }
+          setUploadState({ status: 'done' });
+        } catch {
+          setUploadState({ status: 'error', message: 'Failed to create text drop. Please try again.' });
+        }
+      }
     };
 
     document.addEventListener('paste', handlePaste);
     return () => document.removeEventListener('paste', handlePaste);
-  }, [user, busy, showTextModal, uploadFiles, editModalOpen, aiNaming]);
+  }, [user, busy, showTextModal, uploadFiles, editModalOpen, aiNaming, expiration, locked, workspaceId, workspaceMembers]);
 
   // --- Border/shadow states ---
   const borderClass = isDragging
@@ -575,14 +625,14 @@ export function EditorialDropZone({
                 </div>
                 <div className="flex items-center gap-2">
                   <Tooltip
-                    content={busy ? 'Unavailable while uploading' : aiNaming ? 'On — pasted images get AI names' : 'Off — pasted images are named "Pasted image"'}
+                    content={busy ? 'Unavailable while uploading' : aiNaming ? 'On — pasted images get AI names; pasted text gets AI names too' : 'Off — pasted images are named "Pasted image"; pasted text is named "Text snippet"'}
                   >
                     <button
                       type="button"
                       disabled={busy}
                       onClick={(e) => { e.stopPropagation(); setAiNaming(!aiNaming); }}
                       aria-pressed={aiNaming}
-                      aria-label="AI image naming"
+                      aria-label="AI naming for pasted images and text"
                       className={`inline-flex items-center gap-1.5 rounded-full border transition-all duration-[350ms] ease-[cubic-bezier(0.4,0,0.2,1)] ${tc.fontClass} ${
                         aiNaming
                           ? `${tc.activePillBg} ${tc.activePillText} ${tc.border}`
