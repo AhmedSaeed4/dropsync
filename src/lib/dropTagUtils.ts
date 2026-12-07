@@ -72,7 +72,10 @@ export function extractMentionedUids(content: string): string[] {
   return uids;
 }
 
-export const HASHTAG_TRIGGER_REGEX = /(?:^|[\s\n])#(\S*)$/;
+// Trigger grammar (D45): the query is ANY text up to the end of the line, so a space is just
+// another character (#ai computer / @first last keep the picker alive). A newline still ends
+// the query. The boundary and the startIndex contract below are unchanged.
+export const HASHTAG_TRIGGER_REGEX = /(?:^|[\s\n])#([^\n]*)$/;
 
 export function detectHashtagTrigger(textBeforeCursor: string): { query: string; startIndex: number } | null {
   const match = textBeforeCursor.match(HASHTAG_TRIGGER_REGEX);
@@ -86,11 +89,12 @@ export function detectHashtagTrigger(textBeforeCursor: string): { query: string;
   };
 }
 
-export const MENTION_TRIGGER_REGEX = /(?:^|[\s\n])@(\S*)$/;
+export const MENTION_TRIGGER_REGEX = /(?:^|[\s\n])@([^\n]*)$/;
 
-// @member trigger — mirrors detectHashtagTrigger so the editor can open a member picker on `@query`.
-// Only used by callers that pass a member source (the group-chat composer); the inline edit box never
-// feeds a member list, so @ stays inert there (v1 is composer-only).
+// @member trigger — mirrors detectHashtagTrigger so the editor can open a member picker on
+// `@query` (the query may contain spaces, line-scoped). Only used by callers that pass a member
+// source (the group-chat composer); the inline edit box never feeds a member list, so @ stays
+// inert there (v1 is composer-only).
 export function detectMentionTrigger(textBeforeCursor: string): { query: string; startIndex: number } | null {
   const match = textBeforeCursor.match(MENTION_TRIGGER_REGEX);
   if (!match) return null;

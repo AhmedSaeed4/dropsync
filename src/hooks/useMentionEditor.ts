@@ -4,6 +4,8 @@ import { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import type { KeyboardEvent, FocusEvent, Dispatch, SetStateAction } from 'react';
 import { Drop } from '@/types';
 import { detectHashtagTrigger, detectMentionTrigger, parseMessageContent, serializeAgentDropTag } from '@/lib/dropTagUtils';
+import { NO_DISMISSED_TRIGGERS, dismissTrigger, evaluateTrigger } from '@/lib/mentionPickerState';
+import type { DismissedTriggers, PickerKind } from '@/lib/mentionPickerState';
 import { useAgentExpiryClock } from '@/hooks/useAgentExpiryClock';
 import { isAgentDropEligible, type AgentDropScope } from '@/lib/agentDropEligibility';
 import type { MemberInfo } from '@/lib/workspaces';
@@ -214,6 +216,10 @@ export function useMentionEditor({
   // range to replace. Chips are atomic, so a #query is always contiguous text in one text node.
   const mentionTextNodeRef = useRef<Text | null>(null);
   const mentionStartOffsetRef = useRef<number>(0);
+  // D45.4 "Escape stays closed": the trigger occurrence(s) Escape dismissed. handleInput
+  // re-detects on every keystroke, so these records are what keep a dismissed #/@ query from
+  // popping back open; they clear when that trigger stops matching or moves (see the helper).
+  const dismissedTriggerRef = useRef<DismissedTriggers>(NO_DISMISSED_TRIGGERS);
   const savedExternalCaretRef = useRef<{ range: Range; scope: string } | null>(null);
 
   const [showMention, setShowMention] = useState(false);
@@ -397,7 +403,19 @@ export function useMentionEditor({
     if (sel && sel.rangeCount && node && editor.contains(node) && node.nodeType === Node.TEXT_NODE) {
       const textBefore = (node.textContent || '').slice(0, sel.anchorOffset);
       const hashTrigger = detectHashtagTrigger(textBefore);
-      if ((!agentScope || agentPickerEnabled) && hashTrigger && hashTrigger.query.length > 0) {
+      const atTrigger = allMembers && allMembers.length > 0 ? detectMentionTrigger(textBefore) : null;
+
+      // D45.4 "Escape stays closed": fold the detections through the dismissal records BEFORE
+      // opening. A record only matches the same text node + trigger start + kind; a vanished or
+      // moved trigger clears it, which re-arms the picker.
+      const dropDecision = evaluateTrigger(dismissedTriggerRef.current, 'drop',
+        hashTrigger ? { node, startIndex: hashTrigger.startIndex } : null);
+      const userDecision = allMembers && allMembers.length > 0
+        ? evaluateTrigger(dropDecision.state, 'user', atTrigger ? { node, startIndex: atTrigger.startIndex } : null)
+        : { open: false, state: dropDecision.state };
+      dismissedTriggerRef.current = userDecision.state;
+
+      if ((!agentScope || agentPickerEnabled) && hashTrigger && hashTrigger.query.length > 0 && dropDecision.open) {
         if (agentScope) setAgentPickerContext(externalCaretScope);
         setShowMention(true);
         setMentionQuery(hashTrigger.query);
@@ -409,18 +427,20 @@ export function useMentionEditor({
       }
       // @member picker — only when a member source is wired (composer). Without allMembers the @
       // trigger stays inert, so the inline edit box and the drop-note editor remain @-free (v1).
-      if (allMembers && allMembers.length > 0) {
-        const atTrigger = detectMentionTrigger(textBefore);
-        if (atTrigger && atTrigger.query.length > 0) {
-          setShowUserMention(true);
-          setUserMentionQuery(atTrigger.query);
-          mentionTextNodeRef.current = node as Text;
-          mentionStartOffsetRef.current = atTrigger.startIndex;
-          setShowMention(false);
-          setMentionQuery('');
-          return;
-        }
+      if (allMembers && allMembers.length > 0 && atTrigger && atTrigger.query.length > 0 && userDecision.open) {
+        setShowUserMention(true);
+        setUserMentionQuery(atTrigger.query);
+        mentionTextNodeRef.current = node as Text;
+        mentionStartOffsetRef.current = atTrigger.startIndex;
+        setShowMention(false);
+        setMentionQuery('');
+        return;
       }
+      // Suppressed or no live trigger: fall through and close.
+    } else {
+      // Caret not in a text node (chip adjacency, outside the editor): nothing to compare
+      // against, so re-arm the pickers for the next #/@.
+      dismissedTriggerRef.current = NO_DISMISSED_TRIGGERS;
     }
     setShowMention(false);
     setMentionQuery('');
@@ -466,6 +486,7 @@ export function useMentionEditor({
       setMentionQuery('');
       setMentionIndex(0);
       mentionTextNodeRef.current = null;
+      dismissedTriggerRef.current = NO_DISMISSED_TRIGGERS; // a pick re-arms both pickers
       return;
     }
     if (allDrops.find((item) => item.id === drop.id)?.isStaged || !allDrops.some((item) => item.id === drop.id)) return;
@@ -518,6 +539,7 @@ export function useMentionEditor({
     setMentionQuery('');
     setMentionIndex(0);
     mentionTextNodeRef.current = null;
+    dismissedTriggerRef.current = NO_DISMISSED_TRIGGERS; // a pick re-arms both pickers
   };
 
   // Insert an @member chip — mirrors insertMention (drop) but for the member picker: replaces the
@@ -569,6 +591,7 @@ export function useMentionEditor({
     setUserMentionQuery('');
     setUserMentionIndex(0);
     mentionTextNodeRef.current = null;
+    dismissedTriggerRef.current = NO_DISMISSED_TRIGGERS; // a pick re-arms both pickers
   };
 
   const insertExternalDrop = useCallback((
@@ -637,6 +660,7 @@ export function useMentionEditor({
     setUserMentionIndex(0);
     mentionTextNodeRef.current = null;
     mentionStartOffsetRef.current = 0;
+    dismissedTriggerRef.current = NO_DISMISSED_TRIGGERS; // a pick re-arms both pickers
     return 'inserted';
   }, [enableExternalInsertion, externalCaretScope, content, allDrops, foundClassName, setContent]);
 
@@ -699,27 +723,53 @@ export function useMentionEditor({
     setUserMentionIndex(0);
     mentionTextNodeRef.current = null;
     mentionStartOffsetRef.current = 0;
+    dismissedTriggerRef.current = NO_DISMISSED_TRIGGERS; // a pick re-arms both pickers
     return 'inserted';
   }, [agentScope, enableExternalInsertion, externalCaretScope, content, allDrops, foundClassName, setContent]);
+
+  // Record the trigger occurrence Escape just dismissed so handleInput keeps it closed (D45.4).
+  const dismissActiveTrigger = (kind: PickerKind) => {
+    const node = mentionTextNodeRef.current;
+    if (!node) return;
+    dismissedTriggerRef.current = dismissTrigger(
+      dismissedTriggerRef.current, kind, { node, startIndex: mentionStartOffsetRef.current });
+  };
 
   const handleKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     if (agentScope && e.nativeEvent.isComposing) return;
     if (agentScope && showMention && e.key === 'Escape') {
       e.preventDefault();
+      dismissActiveTrigger('drop');
       setShowMention(false);
+      setMentionQuery('');
+      setMentionIndex(0);
       return;
     }
     if (showUserMention && filteredMembers.length > 0) {
       if (e.key === 'ArrowUp') { e.preventDefault(); setUserMentionIndex((p) => Math.max(0, p - 1)); return; }
       if (e.key === 'ArrowDown') { e.preventDefault(); setUserMentionIndex((p) => Math.min(filteredMembers.length - 1, p + 1)); return; }
       if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); const m = filteredMembers[userMentionIndex]; if (m) insertUserMention(m); return; }
-      if (e.key === 'Escape') { e.preventDefault(); setShowUserMention(false); return; }
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        dismissActiveTrigger('user');
+        setShowUserMention(false);
+        setUserMentionQuery('');
+        setUserMentionIndex(0);
+        return;
+      }
     }
     if (showMention && filteredMentionDrops.length > 0) {
       if (e.key === 'ArrowUp') { e.preventDefault(); setMentionIndex((p) => Math.max(0, p - 1)); return; }
       if (e.key === 'ArrowDown') { e.preventDefault(); setMentionIndex((p) => Math.min(filteredMentionDrops.length - 1, p + 1)); return; }
       if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); const sel = filteredMentionDrops[mentionIndex]; if (sel) insertMention(sel); return; }
-      if (e.key === 'Escape') { e.preventDefault(); setShowMention(false); return; }
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        dismissActiveTrigger('drop');
+        setShowMention(false);
+        setMentionQuery('');
+        setMentionIndex(0);
+        return;
+      }
     }
     // Otherwise default: Enter inserts a newline (browser); we map <br>/<div>/<p> → \n on serialize.
   };
@@ -729,6 +779,8 @@ export function useMentionEditor({
     if (userDropdownRef.current?.contains(e.relatedTarget as Node)) return;
     setShowMention(false);
     setShowUserMention(false);
+    // Leaving the editor re-arms both pickers.
+    dismissedTriggerRef.current = NO_DISMISSED_TRIGGERS;
   };
 
   const focusEditor = () => {
