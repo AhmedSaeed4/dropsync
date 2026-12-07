@@ -12,6 +12,7 @@ import { Toast } from '@/components/Toast';
 import { ForeverLockedModal } from '../../ForeverLockedModal';
 import { DrawingCanvas, BG_COLORS } from '../../DrawingCanvas';
 import { EditorialDropPickerRow } from '../EditorialDropPickerRow';
+import { MentionDropdownOverlay } from '../MentionDropdownOverlay';
 import { useUserTier } from '@/hooks/useUserTier';
 import { useReminder, REMINDER_PRESETS } from '@/hooks/useReminder';
 import { useNow } from '@/hooks/useNow';
@@ -622,11 +623,13 @@ export function MobileCreateView({
   // card↔panel swap (the plain editorRef would leave a remounted editor blank).
   const editorBody = (
     <>
-      {/* #-mention dropdown — floats just above the editor (modal :883-899 port) */}
+      {/* #-mention dropdown — floating overlay (portal) anchored to the editor, never clipped
+          by the card/sheet scroll container */}
       {mention.showMention && mention.filteredMentionDrops.length > 0 && (
-        <div
-          ref={mention.dropdownRef}
-          className={`absolute bottom-full left-0 right-0 z-50 mb-1 max-h-[240px] overflow-y-auto rounded-md border ${tc.border} ${tc.bg} shadow-lg`}
+        <MentionDropdownOverlay
+          anchorRef={mention.editorRef}
+          listRef={mention.dropdownRef}
+          className={`overflow-y-auto rounded-md border ${tc.border} ${tc.bg} shadow-lg`}
         >
           {mention.filteredMentionDrops.map((drop, idx) => (
             <EditorialDropPickerRow
@@ -638,7 +641,7 @@ export function MobileCreateView({
               theme={theme}
             />
           ))}
-        </div>
+        </MentionDropdownOverlay>
       )}
       {content === '' && !mention.showMention && (
         <span className={`pointer-events-none absolute left-0 top-0 text-sm ${font} ${theme === 'dark' ? 'text-white/30' : 'text-[#1A1A1A]/30'}`}>

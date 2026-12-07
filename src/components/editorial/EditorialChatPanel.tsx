@@ -39,6 +39,7 @@ import { Toast } from '../Toast';
 import { AgentDropRequest, ChatDropRequest, Drop, GroupChatMessage } from '@/types';
 import { getEditorialThemeColors } from './editorialTheme';
 import { EditorialDropPickerRow } from './EditorialDropPickerRow';
+import { MentionDropdownOverlay } from './MentionDropdownOverlay';
 import { DropMentionContent } from '../DropMentionContent';
 
 // Coral-signature treatment for markdown links in AI assistant text (Round 11): opens in
@@ -270,6 +271,10 @@ export function EditorialChatPanel({ theme, onClose, onPreviewDrop, workspaceId,
   // editMention is a single top-level instance (Rules of Hooks); its contentEditable renders only
   // for the message being edited (editingMsgId === msg.id).
   const editMention = useMentionEditor({ content: editDraft, setContent: setEditDraft, allDrops: workspaceDrops, foundClassName: mentionFoundClass, deletedClassName: mentionDeletedClass, memberClassName: mentionMemberClass });
+  // Anchors for the floating picker overlays (each host's former positioned ancestor).
+  const aiMentionAnchorRef = useRef<HTMLDivElement>(null);
+  const groupMentionAnchorRef = useRef<HTMLDivElement>(null);
+  const editMentionAnchorRef = useRef<HTMLDivElement>(null);
   const { editorMountKey, insertExternalDrop } = groupMention;
 
 
@@ -1495,14 +1500,21 @@ export function EditorialChatPanel({ theme, onClose, onPreviewDrop, workspaceId,
                       </svg>
                     </button>
                     {!isStickerMessage(msg) && editingMsgId === msg.id ? (
-                      <div className={`relative flex flex-col gap-1.5 min-w-[200px] p-1.5 border ${tc.border} ${tc.roundedClass} ${tc.bg}`}>
-                        {/* #-mention dropdown — anchored to this edit wrapper, floats above the bubble */}
+                      <div ref={editMentionAnchorRef} className={`relative flex flex-col gap-1.5 min-w-[200px] p-1.5 border ${tc.border} ${tc.roundedClass} ${tc.bg}`}>
+                        {/* #-mention dropdown — floating overlay anchored to this edit wrapper */}
                         {editMention.showMention && editMention.filteredMentionDrops.length > 0 && (
-                          <div ref={editMention.dropdownRef} className={`absolute bottom-full ${isOwn ? 'right-0' : 'left-0'} w-[260px] mb-1 z-50 max-h-[240px] overflow-y-auto rounded-md border ${tc.border} ${tc.bg} shadow-lg`} style={{ touchAction: 'pan-y' }}>
+                          <MentionDropdownOverlay
+                            anchorRef={editMentionAnchorRef}
+                            listRef={editMention.dropdownRef}
+                            align={isOwn ? 'end' : 'start'}
+                            width={260}
+                            className={`w-[260px] overflow-y-auto rounded-md border ${tc.border} ${tc.bg} shadow-lg`}
+                            style={{ touchAction: 'pan-y' }}
+                          >
                             {editMention.filteredMentionDrops.map((drop, idx) => (
                               <EditorialDropPickerRow key={drop.id} drop={drop} selected={idx === editMention.mentionIndex} attached={false} onSelect={editMention.insertMention} theme={theme} />
                             ))}
-                          </div>
+                          </MentionDropdownOverlay>
                         )}
                         {editDraft === '' && !editMention.showMention && (
                           <span className={`pointer-events-none absolute left-4 top-3 text-sm ${tc.fontClass} ${theme === 'dark' ? 'text-white/30' : 'text-[#1A1A1A]/30'}`}>
@@ -1776,12 +1788,13 @@ export function EditorialChatPanel({ theme, onClose, onPreviewDrop, workspaceId,
             // Without this wrap, an in-flow ReplyPreviewBar above the row pushed the editor down while
             // the absolutely-positioned placeholder stayed pinned to the outer wrapper → it floated up
             // onto the reply chip. The emerge animation is unaffected (opacity/translate inherit).
-            <div className="relative flex-1">
-              {/* #-mention dropdown — anchored to the editor wrapper, floats above it. */}
+            <div ref={groupMentionAnchorRef} className="relative flex-1">
+              {/* #-mention dropdown — floating overlay anchored to the editor wrapper. */}
               {!stickerOpen && groupMention.showMention && groupMention.filteredMentionDrops.length > 0 && (
-                <div
-                  ref={groupMention.dropdownRef}
-                  className={`absolute bottom-full left-0 right-0 mb-1 z-50 max-h-[240px] overflow-y-auto rounded-md border ${tc.border} ${tc.bg} shadow-lg`}
+                <MentionDropdownOverlay
+                  anchorRef={groupMentionAnchorRef}
+                  listRef={groupMention.dropdownRef}
+                  className={`overflow-y-auto rounded-md border ${tc.border} ${tc.bg} shadow-lg`}
                   style={{ touchAction: 'pan-y' }}
                 >
                   {groupMention.filteredMentionDrops.map((drop, idx) => (
@@ -1794,14 +1807,15 @@ export function EditorialChatPanel({ theme, onClose, onPreviewDrop, workspaceId,
                       theme={theme}
                     />
                   ))}
-                </div>
+                </MentionDropdownOverlay>
               )}
-              {/* @member picker — anchored to the editor wrapper, floats above it (mirrors the #
+              {/* @member picker — floating overlay anchored to the editor wrapper (mirrors the #
                   picker above). Inline member rows; selecting one inserts an @[name](uid) chip. */}
               {!stickerOpen && groupMention.showUserMention && groupMention.filteredMembers.length > 0 && (
-                <div
-                  ref={groupMention.userDropdownRef}
-                  className={`absolute bottom-full left-0 right-0 mb-1 z-50 max-h-[240px] overflow-y-auto rounded-md border ${tc.border} ${tc.bg} shadow-lg`}
+                <MentionDropdownOverlay
+                  anchorRef={groupMentionAnchorRef}
+                  listRef={groupMention.userDropdownRef}
+                  className={`overflow-y-auto rounded-md border ${tc.border} ${tc.bg} shadow-lg`}
                   style={{ touchAction: 'pan-y' }}
                 >
                   {groupMention.filteredMembers.map((member, idx) => (
@@ -1819,7 +1833,7 @@ export function EditorialChatPanel({ theme, onClose, onPreviewDrop, workspaceId,
                       <span className="truncate">{member.displayName}</span>
                     </button>
                   ))}
-                </div>
+                </MentionDropdownOverlay>
               )}
               {/* Placeholder — shown only when empty + no picker. Anchored to the editor wrapper, so
                   left-4 top-3 = the editor's px-4 py-3 text origin. (The old left-8 top-7 included the
@@ -1859,11 +1873,12 @@ export function EditorialChatPanel({ theme, onClose, onPreviewDrop, workspaceId,
             </div>
           ) : (
             (agentCapability ? (
-            <div className="relative flex-1">
+            <div ref={aiMentionAnchorRef} className="relative flex-1">
               {aiMention.showMention && aiMention.filteredMentionDrops.length > 0 && (
-                <div
-                  ref={aiMention.dropdownRef}
-                  className={`absolute bottom-full left-0 right-0 mb-1 z-50 max-h-[240px] overflow-y-auto rounded-md border ${tc.border} ${tc.bg} shadow-lg`}
+                <MentionDropdownOverlay
+                  anchorRef={aiMentionAnchorRef}
+                  listRef={aiMention.dropdownRef}
+                  className={`overflow-y-auto rounded-md border ${tc.border} ${tc.bg} shadow-lg`}
                   style={{ touchAction: 'pan-y' }}
                 >
                   {aiMention.filteredMentionDrops.map((drop, idx) => (
@@ -1877,7 +1892,7 @@ export function EditorialChatPanel({ theme, onClose, onPreviewDrop, workspaceId,
                       theme={theme}
                     />
                   ))}
-                </div>
+                </MentionDropdownOverlay>
               )}
               {!input && <span className="pointer-events-none absolute left-4 top-3 opacity-30">Type a message...</span>}
               <div ref={aiMention.setEditorRef} contentEditable suppressContentEditableWarning

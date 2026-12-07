@@ -15,6 +15,7 @@ import { dedupeCategoryNames } from '@/lib/categories';
 import { assertCategoryNamesWritable, assertDropWritableById } from '@/lib/archiveJournalVisibility';
 import { DrawingCanvas, BG_COLORS } from '../DrawingCanvas';
 import { EditorialDropPickerRow } from './EditorialDropPickerRow';
+import { MentionDropdownOverlay } from './MentionDropdownOverlay';
 import { CallStartScreen } from '../call/CallStartScreen';
 import { useIsHoverable } from '@/hooks/useIsHoverable';
 import { useMentionEditor } from '@/hooks/useMentionEditor';
@@ -226,6 +227,8 @@ export function EditorialTextModal({ onSubmit, onClose, theme = 'light', customC
     foundClassName: `${mentionChipBase} ${tc.activePillBg} ${tc.activePillText}`,
     deletedClassName: `${mentionChipBase} ${tc.inactivePillBg} ${tc.muted} line-through cursor-not-allowed`,
   });
+  // Anchor for the floating #-picker overlay (the editor's positioned wrapper, :902).
+  const mentionAnchorRef = useRef<HTMLDivElement>(null);
 
   // Reproduce the old textarea's autoFocus on the contentEditable editor.
   useEffect(() => {
@@ -899,12 +902,13 @@ export function EditorialTextModal({ onSubmit, onClose, theme = 'light', customC
                  className={isFullscreen ? 'fixed inset-0 z-[999] bg-black/40 flex items-center justify-center p-4' : 'relative'}
                  onClick={(e) => isFullscreen && e.target === e.currentTarget && setIsFullscreen(false)}
                >
-                 <div className={isFullscreen ? 'relative w-full h-[calc(100dvh-32px)]' : 'relative'}>
-                   {/* #-mention dropdown — floats just above the editor */}
+                 <div ref={mentionAnchorRef} className={isFullscreen ? 'relative w-full h-[calc(100dvh-32px)]' : 'relative'}>
+                   {/* #-mention dropdown — floating overlay, never clipped by the modal body */}
                    {mention.showMention && mention.filteredMentionDrops.length > 0 && (
-                     <div
-                       ref={mention.dropdownRef}
-                       className={`absolute bottom-full left-0 right-0 z-50 mb-1 max-h-[240px] overflow-y-auto rounded-md border ${tc.border} ${tc.bg} shadow-lg`}
+                     <MentionDropdownOverlay
+                       anchorRef={mentionAnchorRef}
+                       listRef={mention.dropdownRef}
+                       className={`overflow-y-auto rounded-md border ${tc.border} ${tc.bg} shadow-lg`}
                      >
                        {mention.filteredMentionDrops.map((drop, idx) => (
                          <EditorialDropPickerRow
@@ -916,7 +920,7 @@ export function EditorialTextModal({ onSubmit, onClose, theme = 'light', customC
                            theme={theme}
                          />
                        ))}
-                     </div>
+                     </MentionDropdownOverlay>
                    )}
                    {content === '' && !mention.showMention && (
                      <span className={`pointer-events-none absolute left-4 top-3 text-sm ${tc.fontClass} ${theme === 'dark' ? 'text-white/30' : 'text-[#1A1A1A]/30'}`}>
