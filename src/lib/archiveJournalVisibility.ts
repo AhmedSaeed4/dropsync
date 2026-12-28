@@ -62,12 +62,13 @@ export async function assertWorkspaceWritableById(workspaceId: string | null | u
   if (typeof data.importJobId === 'string') await assertImportWorkspaceWritable(data.ownerId, data.importJobId);
 }
 
-export async function assertDropWritableById(dropId: string): Promise<void> {
+export async function assertDropWritableById(dropId: string): Promise<string | null> {
   const snapshot = await getDocFromServer(doc(db, 'drops', dropId));
   if (!snapshot.exists()) throw new Error('The item is no longer available.');
   const data = snapshot.data();
   if (typeof data.importJobId === 'string') await assertArchiveRecordWritable(data.userId, data.importJobId);
   await assertWorkspaceWritableById(data.workspaceId);
+  return typeof data.workspaceId === 'string' ? data.workspaceId : null;
 }
 
 // Bulk pre-check for move/copy: one concurrent pass over the drop docs, then ONE pass over

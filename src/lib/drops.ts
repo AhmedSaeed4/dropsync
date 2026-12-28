@@ -40,6 +40,26 @@ import {
 } from './youtubeLabels';
 
 const DROPS_COLLECTION = 'drops';
+
+// Keep activity best-effort and independent of the drop save. An unavailable route
+// must never send a successful upload through its failed-write cleanup path.
+async function notifyDropActivity(workspaceId: string | null, dropId: string) {
+  if (!workspaceId) return;
+  try {
+    const user = auth.currentUser;
+    if (!user) return;
+    const token = await user.getIdToken();
+    if (user !== auth.currentUser) return;
+    await fetch('/api/workspaces/drop-activity', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ workspaceId, dropId }),
+      keepalive: true,
+    });
+  } catch {
+    // A later workspace save can advance the timestamp. Avoid polling or retries.
+  }
+}
 const MAX_FILE_SIZE = 500 * 1024 * 1024; // 500MB limit
 const MAX_ENCRYPTION_SIZE = 10 * 1024 * 1024; // 10MB - files larger than this won't be encrypted
 
@@ -460,7 +480,9 @@ export async function createTextDrop(
     let docRef: Awaited<ReturnType<typeof addDoc>>;
     try {
       await assertWorkspaceWritableById(workspaceId);
+      if (workspaceId) docData.dropActivityAt = serverTimestamp();
       docRef = await addDoc(collection(db, DROPS_COLLECTION), docData);
+      void notifyDropActivity(workspaceId, docRef.id);
     } catch (writeError) {
       // Record write failed after the image uploaded → delete the orphaned R2 object so storage
       // isn't left holding a file with no drop. Best-effort; never mask the original write error.
@@ -701,7 +723,9 @@ export async function createFileDrop(
     let docRef: Awaited<ReturnType<typeof addDoc>>;
     try {
       await assertWorkspaceWritableById(workspaceId);
+      if (workspaceId) docData.dropActivityAt = serverTimestamp();
       docRef = await addDoc(collection(db, DROPS_COLLECTION), docData);
+      void notifyDropActivity(workspaceId, docRef.id);
     } catch (writeError) {
       // Record write failed after the file uploaded → delete the orphaned R2 object so storage
       // isn't left holding a file with no drop. Best-effort; never mask the original write error.
@@ -796,8 +820,11 @@ export async function updateDropMetadata(
       updateData.expiresAt = expiresAt ? Timestamp.fromDate(expiresAt) : null;
     }
 
-    await assertDropWritableById(dropId);
+    const workspaceId = await assertDropWritableById(dropId);
+    const publish = workspaceId && Object.keys(updateData).some(key => key !== 'reminderDismissedBy');
+    if (publish) updateData.dropActivityAt = serverTimestamp();
     await updateDoc(docRef, updateData);
+    if (publish) void notifyDropActivity(workspaceId, dropId);
 
     // Keep every share link for this drop in sync with the drop's new expiry (shorter, longer,
     // or forever). Best-effort: the helper never throws, so a failed sync can't change this
@@ -1078,8 +1105,11 @@ export async function updateTextDrop(
 
     // Write to Firestore FIRST — if this fails, old R2 objects are untouched
     try {
-      await assertDropWritableById(drop.id);
+      const workspaceId = await assertDropWritableById(drop.id);
+      const publish = workspaceId && Object.keys(updateData).some(key => key !== 'youtubeVideoLabels');
+      if (publish) updateData.dropActivityAt = serverTimestamp();
       await updateDoc(docRef, updateData);
+      if (publish) void notifyDropActivity(workspaceId, drop.id);
     } catch (writeError) {
       // Write failed after a new image uploaded → delete ONLY the new image object (never the
       // previous version's image, which is still referenced by the existing doc). Best-effort;
@@ -1138,9 +1168,10 @@ function fileToBase64(file: File): Promise<string> {
 
 export async function pinDrop(dropId: string): Promise<boolean> {
   try {
-    await assertDropWritableById(dropId);
+    const workspaceId = await assertDropWritableById(dropId);
     const docRef = doc(db, DROPS_COLLECTION, dropId);
-    await updateDoc(docRef, { pinned: true });
+    await updateDoc(docRef, { pinned: true, ...(workspaceId && { dropActivityAt: serverTimestamp() }) });
+    void notifyDropActivity(workspaceId, dropId);
     return true;
   } catch (error) {
     console.error('Error pinning drop:', error);
@@ -1150,9 +1181,10 @@ export async function pinDrop(dropId: string): Promise<boolean> {
 
 export async function unpinDrop(dropId: string): Promise<boolean> {
   try {
-    await assertDropWritableById(dropId);
+    const workspaceId = await assertDropWritableById(dropId);
     const docRef = doc(db, DROPS_COLLECTION, dropId);
-    await updateDoc(docRef, { pinned: false });
+    await updateDoc(docRef, { pinned: false, ...(workspaceId && { dropActivityAt: serverTimestamp() }) });
+    void notifyDropActivity(workspaceId, dropId);
     return true;
   } catch (error) {
     console.error('Error unpinning drop:', error);
@@ -1585,7 +1617,9 @@ export async function moveDrop(
     try {
       await assertDropWritableById(drop.id);
       await assertWorkspaceWritableById(targetWorkspaceId);
+      updateData.dropActivityAt = targetWorkspaceId ? serverTimestamp() : deleteField();
       await updateDoc(docRef, updateData);
+      void notifyDropActivity(targetWorkspaceId, drop.id);
     } catch (writeError) {
       // Update failed after re-uploading the file/image to NEW keys → delete ONLY those new objects
       // (never the drop's existing file/image, which still belong to the unchanged doc). Skip a
@@ -1943,7 +1977,9 @@ export async function copyDrop(
     try {
       await assertDropWritableById(drop.id);
       await assertWorkspaceWritableById(targetWorkspaceId);
-      await addDoc(collection(db, DROPS_COLLECTION), docData);
+      if (targetWorkspaceId) docData.dropActivityAt = serverTimestamp();
+      const copy = await addDoc(collection(db, DROPS_COLLECTION), docData);
+      void notifyDropActivity(targetWorkspaceId, copy.id);
     } catch (writeError) {
       // Create failed after re-uploading the file/image to NEW keys → delete those new objects
       // (a copy always uploads its own keys; the original's objects are never touched). Best-effort;

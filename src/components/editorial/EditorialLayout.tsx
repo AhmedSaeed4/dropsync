@@ -532,6 +532,8 @@ export function EditorialLayout(props: EditorialLayoutProps) {
     <div className={`relative flex h-[100dvh] flex-col overflow-x-hidden ${tc.bg} transition-colors duration-500`}>
       <EditorialQuickJump
         theme={theme}
+        currentSpaceName={currentWorkspace?.name ?? 'Personal'}
+        resourceScope={currentWorkspace?.id ?? 'personal'}
         userId={user?.uid ?? null}
         currentWorkspaceId={currentWorkspaceId}
         workspaces={workspaces}
