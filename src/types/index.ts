@@ -16,6 +16,7 @@ export interface Workspace {
   members: string[];
   inviteCode: string;
   createdAt: Date;
+  lastDropActivityAt?: number; // epoch milliseconds from the shared workspace snapshot
   // ROUND 12 — the frozen background-deletion job fields (present only while deleting;
   // minted by /api/workspaces/delete-begin via the Admin SDK, never by a client).
   deleting?: boolean;

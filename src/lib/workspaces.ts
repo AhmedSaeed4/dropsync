@@ -298,6 +298,7 @@ export function createWorkspacesListener(
         members: data.members,
         inviteCode: data.inviteCode,
         createdAt: data.createdAt?.toDate() || new Date(),
+        lastDropActivityAt: typeof data.lastDropActivityAt?.toMillis === 'function' ? data.lastDropActivityAt.toMillis() : undefined,
         deleting: data.deleting === true ? true : undefined,
         deletingStartedAt: typeof data.deletingStartedAt === 'number' ? data.deletingStartedAt : undefined,
         deletingOwner: typeof data.deletingOwner === 'string' ? data.deletingOwner : undefined,
@@ -338,6 +339,7 @@ export async function getWorkspace(workspaceId: string): Promise<Workspace | nul
       members: data.members,
       inviteCode: data.inviteCode,
       createdAt: data.createdAt?.toDate() || new Date(),
+      lastDropActivityAt: typeof data.lastDropActivityAt?.toMillis === 'function' ? data.lastDropActivityAt.toMillis() : undefined,
     };
   } catch (error) {
     console.error('Error getting workspace:', error);
