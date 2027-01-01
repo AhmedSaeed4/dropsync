@@ -84,3 +84,29 @@ export function recentFirst<T extends { name: string; lastDropActivityAt?: numbe
   return [...spaces].sort((a, b) =>
     (b.lastDropActivityAt ?? 0) - (a.lastDropActivityAt ?? 0) || a.name.localeCompare(b.name));
 }
+
+const shortDate = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+
+type StampResult =
+  | { kind: 'workspace'; workspace: { lastDropActivityAt?: number } }
+  | { kind: 'drop'; drop: { createdAt: Date } };
+
+export function resultStamp(result: StampResult) {
+  if (result.kind === 'drop') {
+    const date = result.drop.createdAt;
+    return Number.isFinite(date.getTime()) ? shortDate.format(date) : '';
+  }
+
+  const time = result.workspace.lastDropActivityAt;
+  const date = typeof time === 'number' && time > 0 ? new Date(time) : null;
+  return date && Number.isFinite(date.getTime()) ? shortDate.format(date) : 'No activity yet';
+}
+
+export function arrowMode(event: Omit<Stroke, 'code'> & { key: string }, query: string): Mode | null {
+  if (event.defaultPrevented || event.isComposing || event.repeat || event.ctrlKey || event.altKey || event.metaKey) return null;
+  // Keep unmodified arrows available for caret movement while editing a query.
+  if (query.length && !event.shiftKey) return null;
+  if (event.key === 'ArrowLeft') return 'drops';
+  if (event.key === 'ArrowRight') return 'workspaces';
+  return null;
+}

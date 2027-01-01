@@ -9,8 +9,8 @@ import { useNow } from '@/hooks/useNow';
 import { useEditorialCardResources } from '@/hooks/useEditorialCardResources';
 import { formatFileSize } from '@/lib/drops';
 import {
-  canReadTile, eligibleDrop, eligibleWorkspace, pickDrop, pickWorkspace, rank, recentFirst, searchHint,
-  shortcut, stepSelection, toggleMode, type Mode,
+  arrowMode, canReadTile, eligibleDrop, eligibleWorkspace, pickDrop, pickWorkspace, rank, recentFirst, searchHint,
+  resultStamp, shortcut, stepSelection, toggleMode, type Mode,
 } from '@/lib/spotlightSearch';
 
 type Theme = 'light' | 'dark' | 'minimal';
@@ -99,7 +99,6 @@ function dropDetails(drop: Drop): { icon: keyof typeof paths; label: string } {
   return { icon: 'file', label: /\.pdf$/i.test(drop.name) ? 'PDF' : 'File' };
 }
 
-const shortDate = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
 function resultName(result: Result) {
   return result.kind === 'workspace' ? result.workspace.name : result.drop.name;
 }
@@ -112,8 +111,7 @@ function ResultContent({ result, active, currentSpaceId, access }: {
   const { icon, label } = drop ? dropDetails(drop) : { icon: 'workspaces' as const, label: 'Workspace' };
   const bytes = drop?.type === 'file' ? drop.fileSize : drop?.imageSize;
   const current = result.kind === 'workspace' && result.workspace.id === currentSpaceId;
-  const date = result.kind === 'workspace' ? result.workspace.createdAt : result.drop.createdAt;
-  const stamp = Number.isFinite(date.getTime()) ? shortDate.format(date) : '';
+  const stamp = resultStamp(result);
   return (
     <>
       {drop && slot
@@ -348,6 +346,13 @@ function Spotlight({
             event.preventDefault();
             first?.focus();
           }
+        } else if (!closing && !composing.current) {
+          const next = arrowMode(event.nativeEvent, query);
+          if (next) {
+            event.preventDefault();
+            event.stopPropagation();
+            if (next !== mode) switchMode(next);
+          }
         }
       }}
       onClick={event => {
@@ -500,7 +505,7 @@ dialog.ds-spotlight {
   .mode, .hint, .result small, .trailing { font-family: var(--font-raleway); }
   .mode {
     font-size: 12px; gap: 6px; line-height: 16px; padding: 6px 12px; font-weight: 400;
-    border-radius: 6px; color: var(--inactive); transition: background-color 150ms, color 150ms;
+    border-radius: 6px; color: var(--inactive);
   }
   .mode small { font-size: 10px; color: var(--muted); }
   .mode[aria-pressed=false]:hover { background: var(--hover); }
