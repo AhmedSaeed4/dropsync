@@ -2,8 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
-  canReadTile, eligibleDrop, eligibleWorkspace, pickDrop, pickWorkspace, recentFirst,
-  rank, searchHint, shortcut, stepSelection, toggleMode,
+  arrowMode, canReadTile, eligibleDrop, eligibleWorkspace, pickDrop, pickWorkspace, recentFirst,
+  rank, resultStamp, searchHint, shortcut, stepSelection, toggleMode,
 } from '../src/lib/spotlightSearch.ts';
 
 const panel = readFileSync('src/components/editorial/EditorialQuickJump.tsx', 'utf8');
@@ -204,4 +204,96 @@ test('the snapshot is already ranked on open, Enter picks directly and a changed
   const source = readFileSync('src/lib/workspaces.ts', 'utf8');
   assert.equal(source.match(/data\.lastDropActivityAt\.toMillis\(\)/g)?.length, 2);
   assert.match(source, /workspaces.sort\(\(a, b\) => a.name.localeCompare\(b.name\)\)/);
+});
+
+const expectedDate = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+
+test('workspace dates use the latest activity snapshot even when creation differs', () => {
+  const workspace = { createdAt: new Date(2019, 0, 1), lastDropActivityAt: Date.UTC(2026, 11, 28, 12) };
+  const updated = { ...workspace, lastDropActivityAt: Date.UTC(2027, 0, 3, 12) };
+  for (const row of [workspace, updated]) {
+    assert.equal(resultStamp({ kind: 'workspace', workspace: row }), expectedDate.format(row.lastDropActivityAt));
+  }
+});
+
+test('a workspace without activity never falls back to its creation date', () => {
+  const workspace = { createdAt: new Date(2020, 0, 1) };
+  assert.equal(resultStamp({ kind: 'workspace', workspace }), 'No activity yet');
+});
+
+test('drop dates retain the original creation format and invalid-date behavior', () => {
+  for (const createdAt of [new Date(0), new Date(2026, 11, 28), new Date(NaN)]) {
+    const expected = Number.isFinite(createdAt.getTime()) ? expectedDate.format(createdAt) : '';
+    assert.equal(resultStamp({ kind: 'drop', drop: { createdAt } }), expected);
+  }
+});
+
+test('invalid workspace activity is never formatted as a date', () => {
+  for (const lastDropActivityAt of [undefined, NaN, Infinity, -Infinity, 0, -1, Number.MAX_VALUE]) {
+    assert.equal(resultStamp({ kind: 'workspace', workspace: { lastDropActivityAt } }), 'No activity yet');
+  }
+});
+
+test('the shared trailing slot stays hidden from assistive tech and shows Enter on the active row', () => {
+  const helpers = readFileSync('src/lib/spotlightSearch.ts', 'utf8');
+  assert.equal((panel + helpers).match(/new Intl\.DateTimeFormat\(/g)?.length, 1);
+  assert.ok(panel.includes('const stamp = resultStamp(result);'));
+  assert.ok(panel.includes('<span className="trailing" aria-hidden="true">{active ? <Icon name="enter" /> : stamp}</span>'));
+});
+
+test('activity labels are excluded from search and prefix matches still precede newer substring matches', () => {
+  const prefix = { name: 'Blue' };
+  const contains = { name: 'Deep Blue', lastDropActivityAt: Date.UTC(2026, 11, 28) };
+  const rows = recentFirst([prefix, contains]);
+  assert.deepEqual(rank(rows, '').results, [contains, prefix]);
+  assert.deepEqual(rank(rows, 'blue').results, [prefix, contains]);
+  for (const workspace of rows) {
+    const label = resultStamp({ kind: 'workspace', workspace });
+    assert.equal(rank(rows, label).matches, 0);
+  }
+  assert.equal(rank(rows, 'no activity').matches, 0);
+});
+
+test('horizontal arrows point to the matching Spotlight modes with an empty query', () => {
+  for (const shiftKey of [false, true]) {
+    assert.equal(arrowMode({ key: 'ArrowLeft', shiftKey }, ''), 'drops');
+    assert.equal(arrowMode({ key: 'ArrowRight', shiftKey }, ''), 'workspaces');
+  }
+});
+
+test('plain arrows edit a nonempty query and Shift+arrows still switch modes', () => {
+  for (const query of ['invoice', ' ']) {
+    for (const [key, mode] of [['ArrowLeft', 'drops'], ['ArrowRight', 'workspaces']]) {
+      assert.equal(arrowMode({ key }, query), null);
+      assert.equal(arrowMode({ key, shiftKey: true }, query), mode);
+    }
+  }
+});
+
+test('horizontal navigation ignores composition, cancelled and modified shortcuts and other keys', () => {
+  for (const key of ['ArrowLeft', 'ArrowRight']) {
+    for (const flag of ['isComposing', 'defaultPrevented', 'repeat', 'ctrlKey', 'altKey', 'metaKey']) {
+      assert.equal(arrowMode({ key, [flag]: true }, ''), null);
+      assert.equal(arrowMode({ key, shiftKey: true, [flag]: true }, 'invoice'), null);
+    }
+  }
+  for (const key of ['ArrowUp', 'ArrowDown', 'Enter', 'Tab', 'Escape', ' ']) {
+    assert.equal(arrowMode({ key }, ''), null);
+  }
+});
+
+test('dialog handles arrows independently of match count and leaves the current mode selection alone', () => {
+  const handler = panel.slice(panel.indexOf('onKeyDown={event =>'), panel.indexOf('onClick={event => {', panel.indexOf('<dialog')));
+  assert.match(handler, /!closing && !composing\.current[\s\S]*?arrowMode\(event\.nativeEvent, query\)/);
+  assert.match(handler, /if \(next\) \{\s*event\.preventDefault\(\);\s*event\.stopPropagation\(\);\s*if \(next !== mode\) switchMode\(next\);/);
+  assert.doesNotMatch(handler, /results\.length|setQuery\(/);
+  assert.match(panel, /function switchMode[\s\S]*?setSelected\(0\);\s*setMode\(next\);\s*inputRef\.current\?\.focus/);
+});
+
+test('Spotlight mode colors switch instantly while the dialog and backdrop keep their fades', () => {
+  const modes = panel.slice(panel.indexOf('  .mode {'), panel.indexOf('  .hint {'));
+  assert.match(modes, /\.mode\[aria-pressed=true\] \{ background: var\(--active\); color: var\(--active-text\);/);
+  assert.doesNotMatch(modes, /\b(?:transition|animation)(?:-[\w-]+)?\s*:/);
+  assert.ok(panel.includes('&[open], &::backdrop { animation: ds-spotlight-in 220ms ease-out; }'));
+  assert.match(panel, /&\[open\]\[data-closing\], &\[data-closing\]::backdrop \{\s*animation: modal-fade-out 200ms ease-in forwards;/);
 });
