@@ -11,6 +11,7 @@ import { getEditorialThemeColors } from './editorialTheme';
 import { ForeverLockedModal } from '../ForeverLockedModal';
 import { Toast } from '../Toast';
 import { decryptDrop, getExpirationDate, formatReminderFire } from '@/lib/drops';
+import { contentKeyAction } from '@/lib/textDropShortcuts';
 import { dedupeCategoryNames } from '@/lib/categories';
 import { assertCategoryNamesWritable, assertDropWritableById } from '@/lib/archiveJournalVisibility';
 import { DrawingCanvas, BG_COLORS } from '../DrawingCanvas';
@@ -229,6 +230,7 @@ export function EditorialTextModal({ onSubmit, onClose, theme = 'light', customC
   });
   // Anchor for the floating #-picker overlay (the editor's positioned wrapper, :902).
   const mentionAnchorRef = useRef<HTMLDivElement>(null);
+  const saveButtonRef = useRef<HTMLButtonElement>(null);
 
   // Reproduce the old textarea's autoFocus on the contentEditable editor.
   useEffect(() => {
@@ -942,7 +944,20 @@ export function EditorialTextModal({ onSubmit, onClose, theme = 'light', customC
                      contentEditable
                      suppressContentEditableWarning
                      onInput={mention.handleInput}
-                     onKeyDown={mention.handleKeyDown}
+                     onKeyDown={(e) => {
+                       const action = contentKeyAction(e.nativeEvent, mention.showMention && mention.filteredMentionDrops.length > 0);
+                       if (action === 'editor') return mention.handleKeyDown(e);
+                       if (action === 'ignore') return;
+                       e.preventDefault();
+                       if (action === 'suppress' || closing || showCloseDiscardConfirm || showDiscardConfirm || showForeverLocked) return;
+                       if (action === 'pick') {
+                         const selected = mention.filteredMentionDrops[mention.mentionIndex];
+                         if (selected) mention.insertMention(selected);
+                         return;
+                       }
+                       const button = saveButtonRef.current;
+                       if (button && !button.disabled) button.click();
+                     }}
                      onBlur={mention.handleBlur}
                      role="textbox"
                      aria-multiline="true"
@@ -1189,6 +1204,7 @@ export function EditorialTextModal({ onSubmit, onClose, theme = 'light', customC
                 Cancel
               </button>
               <button
+                ref={saveButtonRef}
                 type="submit"
                 disabled={loading || (isEditMode && !hasChanges) || (!isFileDrop && !content.trim() && !drawingFile) || (reminderEnabled && reminderInvalidValue)}
                 className={`flex-1 ${tc.activePillBg} ${tc.activePillText} py-2.5 text-sm rounded-lg hover:opacity-90 disabled:opacity-50 disabled:cursor-not-allowed transition-opacity flex items-center justify-center gap-2 ${tc.fontClass}`}

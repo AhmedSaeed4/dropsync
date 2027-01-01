@@ -5,6 +5,7 @@ import { getAuth } from 'firebase/auth';
 import { createFileDrop, createTextDrop } from '@/lib/drops';
 import { aiNameForImage, aiNameForText, renamePastedFile } from '@/lib/imageNaming';
 import { classifyClipboardPaste } from '@/lib/pasteIntent';
+import { dKeyAction, isDKey } from '@/lib/textDropShortcuts';
 import { TEXT_SNIPPET_FALLBACK } from '@/lib/textNaming';
 import { leaveCallRoute, startCallRoute } from '@/lib/callRoutes';
 import { useAuth } from '@/hooks/useAuth';
@@ -15,6 +16,21 @@ import { Tooltip } from '../Tooltip';
 import { ExpirationOption, Drop } from '@/types';
 import { getEditorialThemeColors } from './editorialTheme';
 import { retractFooterIfUp } from '../SmoothScrollProvider';
+
+// Include closing windows and portaled menus. The chat panel's own mask is ordinary page UI.
+const TEXT_DROP_OVERLAYS = [
+  'dialog[open]', '[role="dialog"]', '[role="menu"]', '[role="listbox"]',
+  '.modal-fade-in', '.modal-fade-out', '.dropsync-loading-screen',
+  '.fixed.inset-0:not([class~="wide:hidden"])',
+  // Chat members, history and floating mention lists.
+  '.absolute.top-full.z-50', '.absolute.inset-0.z-10.flex.overflow-hidden',
+  'body > [style*="position: fixed"][style*="z-index: 1200"]',
+].join(', ');
+
+function isTypingSurface(target: Element | null) {
+  return (target instanceof HTMLElement && target.isContentEditable) ||
+    !!target?.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="textbox"]');
+}
 
 interface EditorialDropZoneProps {
   theme?: 'light' | 'dark' | 'minimal';
@@ -312,6 +328,33 @@ export function EditorialDropZone({
        }
      }
   };
+
+  // Keep ownership across autofocus. A fresh D in the editor restores ordinary held typing.
+  const openedWithD = useRef(false);
+  useEffect(() => {
+    const handleD = (e: KeyboardEvent) => {
+      if (!isDKey(e)) return;
+      const target = e.target instanceof Element ? e.target : null;
+      const typing = isTypingSurface(target) || isTypingSurface(document.activeElement);
+      const action = dKeyAction(e, {
+        signedIn: !!user,
+        busy,
+        textOpen: showTextModal,
+        editOpen: editModalOpen,
+        typing,
+        blocked: importing || isDragging || showForeverLocked || (!typing && !!document.querySelector(TEXT_DROP_OVERLAYS)),
+        openingRepeat: openedWithD.current && !!target?.closest('form [contenteditable="true"][role="textbox"]'),
+      });
+      if (!e.repeat) openedWithD.current = action === 'open';
+      if (action === 'ignore') return;
+      e.preventDefault();
+      if (action === 'suppress') return;
+      retractFooterIfUp();
+      setShowTextModal(true);
+    };
+    document.addEventListener('keydown', handleD);
+    return () => document.removeEventListener('keydown', handleD);
+  }, [user, busy, showTextModal, editModalOpen, importing, isDragging, showForeverLocked]);
 
   // --- Clipboard paste ---
   useEffect(() => {
