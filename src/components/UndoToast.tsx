@@ -1,7 +1,12 @@
 'use client';
 
-import { useEffect, useState, useRef } from 'react';
+import { createContext, useContext, useEffect, useState, useRef } from 'react';
 import { createPortal } from 'react-dom';
+import { motion } from 'motion/react';
+import { useEditorialClientTier } from '@/hooks/useEditorialClientTier';
+import { getEditorialThemeColors } from './editorial/editorialTheme';
+
+export const UndoToastTarget = createContext<HTMLDivElement | null>(null);
 
 interface UndoToastProps {
   message: string;
@@ -19,6 +24,8 @@ interface UndoToastProps {
 }
 
 export function UndoToast({ message, dropName, onUndo, onDismiss, duration = 30, theme = 'light', index = 0, editorial = false, expiresAt }: UndoToastProps) {
+  const undoTarget = useContext(UndoToastTarget);
+  const tier = useEditorialClientTier();
   // Countdown: when the store provides the real delete deadline (expiresAt), derive the remaining
   // seconds from it on mount — self-correcting across remounts (a layout switch mounts a fresh toast
   // that reads the SAME deadline) and resilient to tab-throttling. Fall back to the duration-based
@@ -123,6 +130,47 @@ export function UndoToast({ message, dropName, onUndo, onDismiss, duration = 30,
       onUndo();
     }
   };
+
+  if (tier === 'wide' || tier === 'middle') {
+    // Share the bulk stack without moving the deadline or callbacks out of the drop list.
+    if (!undoTarget) return null;
+    const tc = getEditorialThemeColors(theme);
+    return createPortal(
+      <motion.div
+        layout="position"
+        initial={{ opacity: 0, y: 14, scale: 0.97 }}
+        animate={{ opacity: 1, y: 0, scale: 1 }}
+        transition={{ type: 'spring', stiffness: 320, damping: 30 }}
+        style={{ order: -index }}
+        className={`shrink-0 rounded-lg border ${tc.border} ${tc.bg} ${tc.text} shadow-lg px-3.5 py-3 ${tc.fontClass}`}
+      >
+        <div className="flex items-center gap-2.5">
+          <svg aria-hidden="true" className={`w-4 h-4 shrink-0 ${tc.muted}`} fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth={2}>
+            <circle cx="12" cy="12" r="9" />
+            <path strokeLinecap="round" strokeLinejoin="round" d="M12 7v5l3 2" />
+          </svg>
+          <div role="status" className="min-w-0 flex-1">
+            <p className="text-[13px] font-medium truncate">{message}</p>
+            {dropName && <p className={`text-[11px] ${tc.muted} mt-0.5 truncate`}>{dropName}</p>}
+          </div>
+          <span className={`text-[11px] tabular-nums ${tc.muted}`}>{timeLeft}s</span>
+          <button
+            type="button"
+            onClick={handleUndoClick}
+            aria-label={dropName ? `Undo deletion of ${dropName}` : 'Undo deletion'}
+            className={`shrink-0 text-[12px] font-medium px-2.5 py-1 rounded-md ${tc.activePillBg} ${tc.activePillText} hover:opacity-90 transition-opacity`}
+          >
+            Undo
+          </button>
+        </div>
+        <div aria-hidden="true" className="mt-2 h-[3px] rounded-full bg-current/20 overflow-hidden">
+          <div className="h-full bg-current rounded-full transition-[width] duration-1000 ease-linear"
+            style={{ width: `${(timeLeft / duration) * 100}%` }} />
+        </div>
+      </motion.div>,
+      undoTarget
+    );
+  }
 
   return createPortal(
     <div
