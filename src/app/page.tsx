@@ -54,6 +54,7 @@ import { CURRENT_TERMS_VERSION } from '@/lib/termsVersion';
 import { TermsConsentGate } from '@/components/TermsConsentGate';
 import { WorkspaceArchiveModal } from '@/components/WorkspaceArchiveModal';
 import { ArchiveChipStack } from '@/components/ArchiveChipStack';
+import { UndoToastTarget } from '@/components/UndoToast';
 import { OperationsPanel } from '@/components/OperationsPanel';
 import { ArchiveProgressPanel } from '@/components/ArchiveProgressPanel';
 import { getArchiveTaskManager, type ArchiveJobDescriptor } from '@/lib/archiveTaskManager';
@@ -222,6 +223,7 @@ export default function Home() {
   const previewEpochRef = useRef(0);
   const [theme, setTheme] = useState<Theme>('light');
   const [themeLoaded, setThemeLoaded] = useState(false);
+  const [undoTarget, setUndoTarget] = useState<HTMLDivElement | null>(null);
   const [layoutMode, setLayoutMode] = useState<LayoutMode>('editorial');
   const [encryptionInitializing, setEncryptionInitializing] = useState(false);
   const [layoutTransition, setLayoutTransition] = useState<'none' | 'fade-out' | 'fade-in'>('none');
@@ -2428,7 +2430,7 @@ export default function Home() {
       : '';
 
   return (
-    <>
+    <UndoToastTarget.Provider value={undoTarget}>
       <div id="app-shell" className={`sticky top-0 z-[1] h-[100dvh] overflow-x-hidden overflow-y-hidden ${transitionClass}`}>
         {layoutMode === 'editorial'
           ? <EditorialLayout {...layoutProps} onSortModeChange={handleEditorialSortModeChange} />
@@ -2485,7 +2487,7 @@ export default function Home() {
         onBack={() => setArchivePanelJobId(null)} />}
       <ArchiveChipStack editorial={layoutMode === 'editorial'} callPill={!!activeCallDrop && callMinimized}
         onOpen={(jobId, showAll) => { setArchivePanelShowAll(!!showAll); setArchivePanelJobId(jobId); }} />
-      <OperationsPanel theme={theme} />
+      <OperationsPanel theme={theme} undoTargetRef={setUndoTarget} />
       {footerActive && <Footer onHideFooter={onHideFooter} />}
       {activeCallDrop && callMinimized && hoverable && (
         <LiveCallMinimizedPill
@@ -2544,6 +2546,6 @@ export default function Home() {
           onDone={() => setWorkspaceDeleteError(null)}
         />
       )}
-    </>
+    </UndoToastTarget.Provider>
   );
 }

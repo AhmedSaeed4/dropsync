@@ -321,7 +321,10 @@ function StickerCleanupCard({ op, theme }: { op: StickerCleanupOperation; theme:
   );
 }
 
-export function OperationsPanel({ theme = 'light' }: { theme?: 'light' | 'dark' | 'minimal' }) {
+export function OperationsPanel({ theme = 'light', undoTargetRef }: {
+  theme?: 'light' | 'dark' | 'minimal';
+  undoTargetRef: React.Ref<HTMLDivElement>;
+}) {
   const mounted = useMounted();
   const { operations } = useOperations();
   const { imports, cleanups } = useStickerImports();
@@ -354,6 +357,13 @@ export function OperationsPanel({ theme = 'light' }: { theme?: 'light' | 'dark' 
           <StickerCleanupCard key={op.id} op={op} theme={theme} />
         ))}
       </AnimatePresence>
+      {/* Pending single deletes keep their own Undo window outside the bulk card limit. */}
+      <div
+        ref={undoTargetRef}
+        data-lenis-prevent
+        className="empty:hidden flex flex-col gap-2 overflow-y-auto overscroll-contain -m-3 p-3"
+        style={{ maxHeight: 'calc(100dvh - max(24px, var(--archive-stack-clearance, 0px)))' }}
+      />
     </div>,
     document.body
   );
